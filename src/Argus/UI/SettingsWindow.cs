@@ -421,7 +421,7 @@ namespace PresenceGuard
                 _rgbHint.Text = "RGB camera is not enrolled: its faces count as Unknown, so Sentry will record you. Enroll the RGB camera below.";
                 var enrollRgb = Btn("Enroll RGB camera", "Accent");
                 enrollRgb.HorizontalAlignment = HorizontalAlignment.Left;
-                enrollRgb.Click += (_, _) => Safe(() => { _suppress = true; try { _enrollRgb(); } finally { _suppress = false; } });
+                enrollRgb.Click += (_, _) => { try { _suppress = true; try { _enrollRgb(); } finally { _suppress = false; } } catch { } };
                 p.Children.Add(Card("Cameras",
                     Seg("Camera source", new[] { "IR", "RGB", "Both" }, () => (int)_s.Source, v => _s.Source = (CamSource)v),
                     SliderRow("Frame rate", 2, 15, 1, () => _s.Fps, v => _s.Fps = (int)v, v => $"{v:0} fps"),

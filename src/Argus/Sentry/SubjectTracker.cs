@@ -274,7 +274,7 @@ namespace PresenceGuard
                 st.BgMean = mean;
                 return null;
             }
-            Cv2.AccumulateWeighted(cur, st.Bg, 0.05);
+            Cv2.AddWeighted(cur, 0.05, st.Bg, 0.95, 0, st.Bg);
             st.BgMean = st.BgMean * 0.95 + mean * 0.05;
             level = frac;
             if (frac < 0.005f) return null;
