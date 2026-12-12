@@ -28,7 +28,11 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ github.event_name }}" -eq "workflow_dispatch") { $ver = "${{ inputs.version }}" }
-          else { $ver = "${{ github.ref_name }}".TrimStart("v") }
+          else { $ver = "${{ github.ref_name }}" }
+          # accept "v1.0.0", "1.0", "2" ... and normalise to a valid x.y.z (a leading "v" breaks NuGet restore)
+          $ver = $ver.Trim().TrimStart("v", "V")
+          if ($ver -notmatch '^\d+(\.\d+){0,2}$') { throw "Version '$ver' is not valid. Use something like 1.0.0 or v1.0.0" }
+          while ($ver.Split(".").Count -lt 3) { $ver += ".0" }
           "version=$ver" >> $env:GITHUB_OUTPUT
 
       - name: Publish (self-contained, win-x64)
