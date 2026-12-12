@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
+using SIFT = OpenCvSharp.Features2D.SIFT;   // OpenCvSharp 4.13 keeps SIFT in the Features2D namespace
 
 namespace PresenceGuard
 {
