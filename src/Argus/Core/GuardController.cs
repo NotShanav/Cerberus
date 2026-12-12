@@ -5,7 +5,7 @@ using Microsoft.Win32;
 
 namespace PresenceGuard
 {
-    public sealed class GuardController : IGuardController
+    public sealed partial class GuardController : IGuardController
     {
         enum Verdict { Match, Mismatch, Miss, Unavailable }
 
@@ -132,8 +132,8 @@ namespace PresenceGuard
             {
                 CancellationToken ct = cts?.Token ?? CancellationToken.None;
                 if (sessionLocked || suspended) return;
-                if (!engine.ModelsLoaded) { log.Add(LogKind.Warning, "Check skipped: face models missing"); return; }
-                if (!store.HasEnrollment) { log.Add(LogKind.Warning, "Check skipped: not enrolled"); return; }
+                if (!PictureOn && !engine.ModelsLoaded) { log.Add(LogKind.Warning, "Check skipped: face models missing"); return; }
+                if (!PictureOn && !store.HasEnrollment) { log.Add(LogKind.Warning, "Check skipped: not enrolled"); return; }
                 await RunCheckAsync(true, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
@@ -203,13 +203,14 @@ namespace PresenceGuard
                     return pu != null ? Cap(pu.Value - now + TimeSpan.FromMilliseconds(50), Minute) : Minute;
                 }
             }
-            if (!engine.ModelsLoaded)
+            if (PictureHold) { SetIdle(); return TimeSpan.FromSeconds(2); }
+            if (!PictureOn && !engine.ModelsLoaded)
             {
                 problemText = "Face models missing - see README";
                 SetState(GuardState.CameraProblem);
                 return Minute;
             }
-            if (!store.HasEnrollment)
+            if (!PictureOn && !store.HasEnrollment)
             {
                 Set(ref nextTicks, null);
                 SetState(GuardState.NeedsEnrollment);
@@ -251,9 +252,9 @@ namespace PresenceGuard
             {
                 if (state is GuardState.Idle or GuardState.CameraProblem) SetState(GuardState.Checking);
                 var c = cfg.Current;
-                var (verdict, score, detail) = await EvaluateAsync(c, ct).ConfigureAwait(false);
+                var (verdict, score, detail) = await EvaluateAuthAsync(c, ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
-                if (sessionLocked || suspended) return;
+                if (sessionLocked || suspended || PictureStale(manual)) return;
                 var now = DateTime.UtcNow;
                 switch (verdict)
                 {

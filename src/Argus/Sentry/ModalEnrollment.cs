@@ -50,60 +50,152 @@ namespace PresenceGuard
             catch (Exception ex) { _log.Add(LogKind.Error, "Enrollment failed: " + ex.Message); return false; }
         }
 
-        private static float[] Sum(List<float[]> s)
-        {
-            var m = new float[s[0].Length];
-            foreach (var v in s) for (int i = 0; i < m.Length; i++) m[i] += v[i];
-            return m;
-        }
-
         private async Task<bool> EnrollRgbAsync(int targetSamples, IProgress<EnrollProgress> progress, CancellationToken ct)
         {
+            EnrollmentDiag.LastFailure = null;
             var multi = _engine as IMultiFaceEngine;
-            if (multi == null || !_engine.ModelsLoaded) { _log.Add(LogKind.Warning, "RGB enrollment: face models not available"); return false; }
+            if (multi == null || !_engine.ModelsLoaded)
+            {
+                _log.Add(LogKind.Warning, "RGB enrollment: face models not available");
+                EnrollmentDiag.LastFailure = "Face models are missing - see the README";
+                return false;
+            }
 
             int target = Math.Clamp(targetSamples, 3, 30);
             var samples = new List<float[]>();
+            int framesSeen = 0, rejected = 0, outliers = 0, consecOut = 0, timeouts = 0, restarts = 0;
+            string why = "camera stream ended";
             var ch = Channel.CreateBounded<CamFrame>(new BoundedChannelOptions(2) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
             using var hub = new CameraHub(_ir, null, _log);
             hub.Frame += f => ch.Writer.TryWrite(f);
             try
             {
                 if (!await hub.StartAsync(CamSource.RgbOnly, 8, ct).ConfigureAwait(false))
-                { _log.Add(LogKind.Warning, "RGB enrollment: camera could not be opened"); return false; }
+                {
+                    _log.Add(LogKind.Warning, "RGB enrollment: camera could not be opened");
+                    EnrollmentDiag.LastFailure = "Couldn't open the RGB camera - check Windows camera privacy (desktop apps) and close other camera apps";
+                    return false;
+                }
 
                 var sw = Stopwatch.StartNew();
-                long lastTry = -1000, lastAccept = -1000;
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(40));
+                long lastTry = -1000, lastAccept = -1000, lastPrev = -1000, firstFrameAt = -1;
+                var reject = RejectKind.None;
+                IrFrame? preview = null;
+
+                using var overall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                overall.CancelAfter(TimeSpan.FromSeconds(90));
+                // watchdog: restarted on every frame; fires if the stream goes silent
+                using var stall = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
+                stall.CancelAfter(TimeSpan.FromSeconds(12));
+                var tok = stall.Token;
                 try
                 {
-                    await foreach (var f in ch.Reader.ReadAllAsync(cts.Token).ConfigureAwait(false))
+                    await foreach (var f in ch.Reader.ReadAllAsync(tok).ConfigureAwait(false))
                     {
                         if (f.Kind != CamKind.Rgb) continue;
+                        stall.CancelAfter(TimeSpan.FromSeconds(5));
+                        framesSeen++;
                         long now = sw.ElapsedMilliseconds;
-                        var prev = new IrFrame(f.Width, f.Height, f.Gray8, f.Utc);
-                        string hint = Hints[Math.Min(2, samples.Count * 3 / target)];
-                        if (now - lastTry < 250) continue;
-                        lastTry = now;
-                        var faces = await Task.Run(() => multi.DetectFaces(f.Width, f.Height, f.Gray8, f.Bgr24, true), cts.Token).ConfigureAwait(false);
-                        var best = faces.Where(x => x.Embedding != null && x.Score >= 0.7f && x.W >= 0.12f * f.Width)
-                                        .OrderByDescending(x => x.W).FirstOrDefault();
-                        bool ok = best != null && now - lastAccept >= 150;
-                        if (ok && samples.Count >= 3 && FaceEngine.Cosine(best!.Embedding!, Sum(samples)) < 0.5f) ok = false;
-                        if (ok)
+                        if (firstFrameAt < 0) firstFrameAt = now;
+                        preview = new IrFrame(f.Width, f.Height, f.Gray8, f.Utc);
+
+                        bool accepted = false;
+                        if (now - lastTry >= 200)
                         {
-                            samples.Add(best!.Embedding!);
-                            lastAccept = now;
-                            hint = Hints[Math.Min(2, samples.Count * 3 / target)];
-                            progress.Report(new EnrollProgress(samples.Count, target, hint, prev));
-                            if (samples.Count >= target) { _rgbStore.Save(samples); return true; }
+                            lastTry = now;
+                            IReadOnlyList<DetectedFace> faces = Array.Empty<DetectedFace>();
+                            bool timedOutNow = false;
+                            try
+                            {
+                                faces = await Task.Run(() => multi.DetectFaces(f.Width, f.Height, f.Gray8, f.Bgr24, true)).WaitAsync(TimeSpan.FromSeconds(8), tok).ConfigureAwait(false);
+                                timeouts = 0;
+                            }
+                            catch (TimeoutException)
+                            {
+                                timeouts++; timedOutNow = true; reject = RejectKind.Error;
+                                _log.Add(LogKind.Warning, "RGB enrollment: face engine call timed out");
+                                if (timeouts >= 2)
+                                {
+                                    why = "face engine stopped responding";
+                                    EnrollmentDiag.LastFailure = "The face engine stopped responding - restart Cerberus and try again";
+                                    break;
+                                }
+                            }
+                            catch (OperationCanceledException) { break; }
+
+                            float minW = 0.12f * f.Width;
+                            var best = faces.Where(x => x.Embedding != null && x.Score >= 0.7f && x.W >= minW)
+                                            .OrderByDescending(x => x.W).FirstOrDefault();
+                            if (best != null)
+                            {
+                                if (EnrollmentMath.IsOutlier(best.Embedding!, samples))
+                                {
+                                    outliers++; reject = RejectKind.Outlier;
+                                    if (++consecOut >= 12)
+                                    {
+                                        samples.Clear(); consecOut = 0; restarts++;
+                                        _log.Add(LogKind.Info, "RGB enrollment: samples were inconsistent, restarting capture");
+                                    }
+                                }
+                                else
+                                {
+                                    samples.Add(best.Embedding!); consecOut = 0; reject = RejectKind.None;
+                                    lastAccept = now; accepted = true;
+                                }
+                            }
+                            else if (!timedOutNow)
+                            {
+                                rejected++;
+                                reject = faces.Count == 0 ? RejectKind.NoFace
+                                       : faces.All(x => x.W < minW) ? RejectKind.TooSmall
+                                       : RejectKind.LowQuality;
+                            }
+                            else rejected++;
+
+                            if (accepted && samples.Count >= target)
+                            {
+                                _rgbStore.Save(samples);
+                                if (!_rgbStore.HasEnrollment)
+                                {
+                                    _log.Add(LogKind.Warning, "RGB enrollment: saving the face data failed");
+                                    EnrollmentDiag.LastFailure = "Couldn't save your face data - try again";
+                                    return false;
+                                }
+                                progress.Report(new EnrollProgress(samples.Count, target, Hints[2], preview));
+                                _log.Add(LogKind.Info, $"RGB enrollment complete: {samples.Count} samples (frames {framesSeen}, rejected {rejected}, outliers {outliers})");
+                                return true;
+                            }
                         }
-                        else progress.Report(new EnrollProgress(samples.Count, target, hint, prev));
+
+                        string hint = Hints[Math.Min(2, samples.Count * 3 / target)];
+                        long idle = now - Math.Max(lastAccept, firstFrameAt);
+                        if (reject != RejectKind.None && idle >= 1500) hint = EnrollmentMath.HintFor(reject);
+                        if (accepted || now - lastPrev >= 120)
+                        {
+                            lastPrev = now;
+                            progress.Report(new EnrollProgress(samples.Count, target, hint, preview));
+                        }
                     }
                 }
                 catch (OperationCanceledException) { }
-                _log.Add(LogKind.Info, $"RGB enrollment ended with {samples.Count}/{target} samples");
+
+                if (EnrollmentDiag.LastFailure == null)
+                {
+                    if (ct.IsCancellationRequested) why = "cancelled";
+                    else if (overall.IsCancellationRequested)
+                    {
+                        why = "timed out after 90 s";
+                        EnrollmentDiag.LastFailure = "Couldn't get enough clear scans - face the camera in good light and try again";
+                    }
+                    else if (stall.IsCancellationRequested)
+                    {
+                        why = framesSeen == 0 ? "no frames received" : "camera stream stalled (no frames for 5 s)";
+                        EnrollmentDiag.LastFailure = framesSeen == 0
+                            ? "Couldn't read the RGB camera - close other camera apps and try again"
+                            : "The camera stopped sending frames - close other camera apps and try again";
+                    }
+                }
+                _log.Add(LogKind.Info, $"RGB enrollment ended with {samples.Count}/{target} samples ({why}); frames {framesSeen}, rejected {rejected}, outliers {outliers}, restarts {restarts}");
                 return false;
             }
             catch (Exception ex) { _log.Add(LogKind.Error, "RGB enrollment failed: " + ex.Message); return false; }

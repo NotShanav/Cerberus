@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 namespace PresenceGuard
 {
-    internal sealed class SettingsWindow : Window
+    internal sealed partial class SettingsWindow : Window
     {
         private readonly IGuardController _guard;
         private readonly IConfigStore _cfg;
@@ -199,7 +199,7 @@ namespace PresenceGuard
             RetryDelaySec = c.RetryDelaySec, MismatchChecksBeforeLock = c.MismatchChecksBeforeLock,
             GraceAfterUnlockSec = c.GraceAfterUnlockSec, UseTier0 = c.UseTier0, TypingDefersMissLock = c.TypingDefersMissLock,
             SlowerOnBattery = c.SlowerOnBattery, ShowAnimation = c.ShowAnimation, AnimationMs = c.AnimationMs,
-            StartWithWindows = c.StartWithWindows
+            StartWithWindows = c.StartWithWindows, AuthMethod = c.AuthMethod
         };
 
         private void Touch(bool sentry = false) { if (sentry) _dirtyS = true; else _dirty = true; _debounce.Stop(); _debounce.Start(); }

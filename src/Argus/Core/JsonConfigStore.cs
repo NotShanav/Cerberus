@@ -66,6 +66,7 @@ namespace PresenceGuard
             c.MismatchChecksBeforeLock = Math.Clamp(c.MismatchChecksBeforeLock, 1, 5);
             c.GraceAfterUnlockSec = Math.Clamp(c.GraceAfterUnlockSec, 0, 600);
             c.AnimationMs = Math.Clamp(c.AnimationMs, 300, 5000);
+            if (!Enum.IsDefined(c.AuthMethod)) c.AuthMethod = AuthMethod.Face;
         }
 
         static void ApplyStartup(bool enable)

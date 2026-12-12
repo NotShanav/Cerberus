@@ -9,7 +9,7 @@ using WF = System.Windows.Forms;
 
 namespace PresenceGuard
 {
-    public sealed class TrayHost : IDisposable
+    public sealed partial class TrayHost : IDisposable
     {
         private readonly IGuardController _guard;
         private readonly IConfigStore _cfg;
@@ -79,7 +79,7 @@ namespace PresenceGuard
             _timer.Tick += (_, _) => Refresh();
             _timer.Start();
             Refresh();
-            if (!_store.HasEnrollment)
+            if (!_store.HasEnrollment && Picture?.Active != true)
             {
                 _ni.ShowBalloonTip(4000, "Cerberus", "Enroll your face to start", WF.ToolTipIcon.Info);
                 _balloonIsIncident = false;
@@ -87,7 +87,7 @@ namespace PresenceGuard
             }
         }
 
-        private SettingsWindow Win() => _win ??= new SettingsWindow(_guard, _cfg, _log, _enroll, _store, _brain, _eye, _sCfg, _modal, EnrollRgb);
+        private SettingsWindow Win() => _win ??= WithPicture(new SettingsWindow(_guard, _cfg, _log, _enroll, _store, _brain, _eye, _sCfg, _modal, EnrollRgb));
 
         private static void Safe(Action a) { try { a(); } catch { } }
 
@@ -119,10 +119,12 @@ namespace PresenceGuard
             try
             {
                 if (_rgbWin != null) { _rgbWin.Activate(); return; }
+                if (_picWin != null) { _picWin.Activate(); return; }
                 _brain.Disarm();   // free the cameras for the enrollment
+                var hold = Picture?.Hold();
                 var w = new EnrollmentWindow(_modal, CamKind.Rgb);
                 _rgbWin = w;
-                w.Closed += (_, _) => { _rgbWin = null; Refresh(); };
+                w.Closed += (_, _) => { _rgbWin = null; hold?.Dispose(); Refresh(); };
                 w.Show();
             }
             catch { }
@@ -158,6 +160,7 @@ namespace PresenceGuard
             m.Items.Add(_mode);
             m.Items.Add(Item("Incidents...", OpenIncidents));
             m.Items.Add(Item("Enroll RGB camera", EnrollRgb));
+            m.Items.Add(Item("Enroll picture", () => OpenPicture(false)));
             m.Items.Add(new WF.ToolStripSeparator());
             m.Items.Add(_check);
             m.Items.Add(_pause);
@@ -383,6 +386,7 @@ namespace PresenceGuard
             Safe(() => { _win?.Shutdown(); _win = null; });
             Safe(() => { _incWin?.Close(); _incWin = null; });
             Safe(() => { _rgbWin?.Close(); _rgbWin = null; });
+            Safe(() => { _picWin?.Close(); _picWin = null; });
             Safe(() =>
             {
                 if (_ni != null) { _ni.Visible = false; _ni.ContextMenuStrip?.Dispose(); _ni.Dispose(); _ni = null; }

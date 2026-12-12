@@ -263,17 +263,22 @@ namespace PresenceGuard
         public static Action<string>? Diag;
         private int _rejects;
 
+        /// <summary>Why the last ExtractEmbedding call returned null (used by enrollment to show a hint).</summary>
+        internal RejectKind LastReject { get; private set; }
+
         public float[]? ExtractEmbedding(IrFrame frame)
         {
+            LastReject = RejectKind.None;
             try
             {
                 var e = Process(frame, out int n, out float q);
                 if (e != null && q >= 0.25f) { _rejects = 0; return e; }
+                LastReject = n == 0 ? RejectKind.NoFace : RejectKind.LowQuality;
                 if (++_rejects % 20 == 1)
                     Diag?.Invoke(n == 0 ? "Enroll: no face detected in IR frame" : $"Enroll: face rejected (quality {q:0.00})");
                 return null;
             }
-            catch (Exception ex) { Diag?.Invoke("Enroll: engine error: " + ex.Message); return null; }
+            catch (Exception ex) { LastReject = RejectKind.Error; Diag?.Invoke("Enroll: engine error: " + ex.Message); return null; }
         }
     }
 }

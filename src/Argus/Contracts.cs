@@ -73,6 +73,7 @@ namespace PresenceGuard
         public bool ShowAnimation { get; set; } = true;
         public int AnimationMs { get; set; } = 1300;
         public bool StartWithWindows { get; set; } = false;
+        public AuthMethod AuthMethod { get; set; } = AuthMethod.Face;
     }
     public interface IConfigStore
     {

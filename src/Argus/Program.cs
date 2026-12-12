@@ -38,12 +38,14 @@ namespace PresenceGuard
             SubjectTracker? tracker = null;
             IncidentStore? incStore = null;
             IncidentRecorder? rec = null;
+            PicService? picture = null;
             bool exiting = false;
 
             Action exitApp = () =>
             {
                 if (exiting) return;
                 exiting = true;
+                try { picture?.Dispose(); } catch { }                     // cancels a running picture check
                 try { brain?.Stop(); } catch { }                         // stops tracker + cameras (LED off)
                 try { guard?.Stop(); } catch { }
                 try { if (rec != null && rec.Recording) rec.Stop(); } catch { }   // finalise the clip before we go
@@ -83,6 +85,12 @@ namespace PresenceGuard
 
                 guard = new GuardController(cam, engine, store, presence, anim, cfg, log);
                 tray = new TrayHost(guard, cfg, log, enroll, store, brain, eye, sCfg, incStore, rec, modal, exitApp);
+
+                // ---- picture authentication: one PicAuth for guard, sentry and UI
+                picture = new PicService(new PicAuth(), cam, () => cfg.Current.AuthMethod, log);
+                guard.UsePicture(picture);
+                brain.UsePicture(picture);
+                tray.Picture = picture;
 
                 // Guard = original Argus behaviour (hub stopped). Sentry = guard held off, brain active. Off = both idle.
                 var g = guard;

@@ -11,7 +11,7 @@ namespace PresenceGuard
     /// Disarmed -> Armed -> Alert -> Recording -> (Armed) / CameraProblem.
     /// Everything touching the camera/recorder is serialised on one background queue, so event threads never block.
     /// </summary>
-    public sealed class SentryBrain : ISentryBrain
+    public sealed partial class SentryBrain : ISentryBrain
     {
         private static readonly DateTime None = DateTime.MinValue;
 
@@ -350,7 +350,7 @@ namespace PresenceGuard
 
             if (st == SentryState.Disarmed)
             {
-                if (c.AutoArmWhenAway && !_suppressUntilInput && now >= _noAutoArmUntil && idle >= c.AwayAfterSec && !PresenceHere())
+                if (c.AutoArmWhenAway && !PictureHeld && !_suppressUntilInput && now >= _noAutoArmUntil && idle >= c.AwayAfterSec && !PresenceHere())
                     ArmCore("away", false);
                 return;
             }
@@ -383,6 +383,8 @@ namespace PresenceGuard
                 Mark("Input while away", false);
                 OnHit("Input while away", false, 1.3);
             }
+
+            TryPictureProbe(now, idle);
 
             st = _state;
             if (st == SentryState.Alert)
@@ -417,7 +419,7 @@ namespace PresenceGuard
             {
                 bool quiet = (now - _lastNonOwner).TotalSeconds > 5 && (now - _lastTrigger).TotalSeconds > 5;
                 if (WatchOver(now) && quiet) { DisarmCore("watch window over", false, 0); return; }
-                bool ownerBack = !_sessionLocked && _watchUntil == None && _ownerSince != None
+                bool ownerBack = FaceDisarmAllowed && !_sessionLocked && _watchUntil == None && _ownerSince != None
                                  && (now - _ownerSince).TotalSeconds >= 3 && (now - _lastOwnerSeen).TotalSeconds < 2
                                  && (!_armedManually || _sawNoOwner) && (now - _armedUtc).TotalSeconds > 5;
                 if (ownerBack && quiet) { DisarmCore("owner verified", false, 180); return; }

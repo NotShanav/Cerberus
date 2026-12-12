@@ -137,7 +137,7 @@ namespace PresenceGuard
                 else if (cts.IsCancellationRequested) Close();
                 else
                 {
-                    _hint.Text = $"Couldn't read the {_cam} camera - close other camera apps and try again";
+                    _hint.Text = EnrollmentDiag.LastFailure ?? $"Couldn't read the {_cam} camera - close other camera apps and try again";
                     _hint.Foreground = Theme.Br("#FF8A8A");
                     _retry.Visibility = Visibility.Visible; _cancel.Content = "Close"; _cancel.IsEnabled = true;
                 }

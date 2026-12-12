@@ -252,18 +252,25 @@ namespace PresenceGuard
                 await using (s)
                 {
                     long lastYield = 0;
+                    // Windows Hello IR alternates lit / emitter-off frames. Remember the brightest frame seen since the
+                    // last yield, otherwise the 100 ms throttle can lock onto the dark frames only.
+                    IrFrame? best = null; double bestMean = -1;
                     while (true)
                     {
                         bool ok;
                         try { ok = await s.Ch.Reader.WaitToReadAsync(ct).ConfigureAwait(false); } catch { break; }
                         if (!ok) break;
-                        IrFrame? last = null;
-                        while (s.Ch.Reader.TryRead(out var f)) last = f;
-                        if (last == null) continue;
+                        while (s.Ch.Reader.TryRead(out var f))
+                        {
+                            double m = EmitterFilter.Mean(f.Gray8);
+                            if (m >= bestMean) { best = f; bestMean = m; }
+                        }
+                        if (best == null) continue;
                         long now = Environment.TickCount64;
                         if (now - lastYield < 100) continue;
                         lastYield = now;
-                        yield return last;
+                        var outFrame = best; best = null; bestMean = -1;
+                        yield return outFrame;
                     }
                 }
             }
